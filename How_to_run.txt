@@ -1,7 +1,12 @@
-1. Start Docker Desktop (needed for Kafka).
-2. Double-click run.bat and choose [1] Live demo.
-   The dashboard opens at http://localhost:8501.  P = pause, Q = stop.
+Use Python 3.11 from the project root.
 
-Without Windows/run.bat (any PC with Docker):
-   docker compose up --build    then open http://localhost:8501
-   docker compose down          to stop
+  python -m pip install -r requirements.txt
+  python run.py --no-kafka
+
+Open http://localhost:8501. Press Ctrl+C to stop.
+Omit --no-kafka to use an available broker or start one through Docker.
+Windows users can also use run.bat. P pauses that launcher and Q quits.
+
+For the full Docker setup:
+  docker compose up --build
+  docker compose down

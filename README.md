@@ -30,12 +30,12 @@ like a small Security Operations Center (SOC).
 
 ## What it does
 
-* Replays 8,000 network flows (one per second) as a **live event stream**.
+* Replays 8,000 synthetic network flows (five events per second by default) as a **live event stream**.
 * Detects three kinds of attack in real time: **volumetric DDoS**, **SYN floods** and **port scans**.
 * Shows the current, rolling-average and peak throughput, the number of anomalies, a live chart with
   red markers on every suspicious flow, and an incident feed naming the attacker IPs.
 * Escalates a threat banner from **NORMAL** → **SUSPICIOUS** → **CRITICAL ATTACK** as anomalies pile up.
-* Runs with one click on Windows (`run.bat`) or with one command on any machine with Docker.
+* Runs through `python run.py` on Windows, macOS, and Linux, or through Docker Compose.
 
 ## How it works — the six layers
 
@@ -101,7 +101,7 @@ dashboard.
   own features — very high volume → DDoS, many SYN packets → SYN flood, a few SYN-only packets →
   port scan; anything else is shown as "Unclassified Anomaly".
 
-Retrain and print this table: `py -3.10 run.py train` and `py -3.10 models/train_model.py --sweep`.
+Retrain and print this table: `python run.py train` and `python models/train_model.py --sweep`.
 
 ## Live dashboard
 
@@ -130,27 +130,28 @@ docker compose down            # stop
 The image installs the pinned packages, trains the model inside the container and starts the
 producer, processor and dashboard. The stream starts by itself; the first attack appears after ~10 s.
 
-### Option B — Windows with `run.bat`
-```bash
-py -3.10 -m pip install -r requirements.txt    # once
+### Option B — Python on Windows, macOS, or Linux
+
+Use Python 3.11 from the project root.
+
+```sh
+python -m pip install -r requirements.txt
+python run.py --no-kafka
 ```
-Start **Docker Desktop** (for Kafka), then double-click **`run.bat`**:
 
-| Option | What it does |
-|---|---|
-| 1 | **Live demo** — dashboard opens, first DDoS attack after ~10 s |
-| 2 | Full replay of the dataset from the first flow |
-| 3 | Automated end-to-end test |
-
-While streaming: **P** = pause / resume, **Q** = stop.
-
-**Freeze test (from the course guide):** during the demo press **P**. The page keeps refreshing every
-2 s but every number stays frozen — proof that "live" depends on data moving, not on a timer.
-Press **P** again and the stream continues.
+Open <http://localhost:8501> for the live replay. Omit `--no-kafka` to use an available Kafka broker or start one through Docker. If Kafka is unavailable, the launcher uses the local stream. Run `python run.py full` to start at the first recorded flow, or `python run.py train` to regenerate the synthetic CSV and retrain the original model. Windows users can also double-click `run.bat`. The Windows launcher supports P to pause and Q to quit. Ctrl+C stops the Python launcher on all platforms.
 
 ## Testing
 
-`run.bat` → option 3 (or `py -3.10 run.py test`) streams 120 flows (30 normal + the first 90 flows of
+```sh
+python -m pip install -r requirements.txt -r requirements-dev.txt
+python -m pytest -q --cov=src --cov-fail-under=70
+ruff check .
+```
+
+The Kafka integration test skips when the broker is absent. GitHub Actions starts a Kafka service and requires that test to run. [Testing and streaming notes](docs/notes/001-tests-and-ci.md)
+
+`run.bat` → option 3 (or `python run.py test`) streams 120 flows (30 normal + the first 90 flows of
 a DDoS burst) through the real pipeline and checks:
 
 * all 120 events are processed and stored,
