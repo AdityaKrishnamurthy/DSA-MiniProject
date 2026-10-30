@@ -20,3 +20,8 @@ extras/
 
 # Submission files (report, presentation, demo recording) - kept locally, not on GitHub
 Report, PPT, Recording/
+
+.venv/
+.pytest_cache/
+.ruff_cache/
+.coverage
