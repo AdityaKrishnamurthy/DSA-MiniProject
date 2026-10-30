@@ -27,6 +27,9 @@ if BASE_DIR not in sys.path:
 
 from src.config import CICIDS_MODEL_PATH, DASHBOARD_REFRESH_SECONDS, DATABASE_PATH, PORT_LABELS, MODEL_PATH, SLIDING_WINDOW_SIZE
 from src.database import get_latest_metrics, get_recent_readings, get_attack_breakdown, reset_db
+from src.replay import REPLAY_FILES, read_replay, replay_snapshot
+
+REPLAY_MODE = bool(globals().get("HOSTED_REPLAY")) or "--replay" in sys.argv
 
 
 @st.cache_resource
@@ -37,7 +40,8 @@ def ensure_database():
     return True
 
 
-ensure_database()
+if not REPLAY_MODE:
+    ensure_database()
 
 st.set_page_config(
     page_title="SOC Threat Watch | Real-Time Streaming Analytics",
@@ -349,7 +353,25 @@ def chart_config(chart):
 
 
 # ── Static part: pipeline drawer with reset ──────────────────────────────────
-if IS_CICIDS_REPLAY:
+if REPLAY_MODE:
+    st.info("Replay demo. Shows prerecorded detector output from synthetic or CIC-IDS2017 flows, with source aliases.")
+    replay_name = st.radio("Recording", list(REPLAY_FILES), horizontal=True)
+    if st.session_state.get("replay_name") != replay_name:
+        st.session_state.update(replay_name=replay_name, replay_position=0, replay_playing=False)
+    replay_records = st.cache_data(read_replay)(replay_name)
+    controls = st.columns(2)
+    with controls[0]:
+        if st.button("Pause replay" if st.session_state.replay_playing else "Play replay"):
+            if st.session_state.replay_position == len(replay_records):
+                st.session_state.replay_position = 0
+            st.session_state.replay_playing = not st.session_state.replay_playing
+            st.rerun()
+    with controls[1]:
+        if st.button("Restart replay"):
+            st.session_state.replay_position = 0
+            st.session_state.replay_playing = False
+            st.rerun()
+elif IS_CICIDS_REPLAY:
     st.info("CIC-IDS2017 recorded-flow replay. The detector scores saved flows from the Friday capture.")
 
 with st.expander("Pipeline architecture & controls", icon=":material/account_tree:", expanded=False):
@@ -362,26 +384,36 @@ with st.expander("Pipeline architecture & controls", icon=":material/account_tre
       <div><b>LAYER 5</b><span>SQLite (WAL)</span><i>serving layer</i></div>
       <div><b>LAYER 6</b><span>Streamlit</span><i>auto-refresh every 2 s</i></div>
     </div>""")
-    c_btn, c_txt = st.columns([1, 4], vertical_alignment="center")
-    with c_btn:
-        if st.button("Reset stream & database", icon=":material/restart_alt:", width="stretch"):
-            reset_db()
-            st.rerun()
-    with c_txt:
-        mm = load_model_metrics()
-        full = mm.get("full", {})
-        if "vec_latency_us" in mm:
-            evaluation_data = "held-out CIC-IDS2017 flows" if IS_CICIDS_REPLAY else "8,000 synthetic flows"
-            st.caption(f"Model: ~{mm['vec_latency_us']:.1f} µs per flow (batch scoring) · recall {full.get('recall', 0):.2f} · "
-                       f"false alarms {full.get('false_alarm_rate', 0) * 100:.1f}% on {evaluation_data} · "
-                       f"serving layer `{os.path.basename(DATABASE_PATH)}` (WAL) · refresh {DASHBOARD_REFRESH_SECONDS}s")
-
+    if not REPLAY_MODE:
+        c_btn, c_txt = st.columns([1, 4], vertical_alignment="center")
+        with c_btn:
+            if st.button("Reset stream & database", icon=":material/restart_alt:", width="stretch"):
+                reset_db()
+                st.rerun()
+        with c_txt:
+            mm = load_model_metrics()
+            full = mm.get("full", {})
+            if "vec_latency_us" in mm:
+                evaluation_data = "held-out CIC-IDS2017 flows" if IS_CICIDS_REPLAY else "8,000 synthetic flows"
+                st.caption(f"Model: ~{mm['vec_latency_us']:.1f} µs per flow (batch scoring) · recall {full.get('recall', 0):.2f} · "
+                           f"false alarms {full.get('false_alarm_rate', 0) * 100:.1f}% on {evaluation_data} · "
+                           f"serving layer `{os.path.basename(DATABASE_PATH)}` (WAL) · refresh {DASHBOARD_REFRESH_SECONDS}s")
 
 # ── Live part: re-queried every 2 seconds ────────────────────────────────────
-@st.fragment(run_every=f"{DASHBOARD_REFRESH_SECONDS}s")
+@st.fragment(run_every=DASHBOARD_REFRESH_SECONDS if not REPLAY_MODE or st.session_state.replay_playing else None)
 def live_dashboard():
-    mx = get_latest_metrics()
-    df = get_recent_readings(limit=120)
+    if REPLAY_MODE:
+        if st.session_state.replay_playing:
+            step = 5 * DASHBOARD_REFRESH_SECONDS
+            st.session_state.replay_position = min(st.session_state.replay_position + step, len(replay_records))
+            if st.session_state.replay_position == len(replay_records):
+                st.session_state.replay_playing = False
+                st.rerun()
+        mx, df, replay_breakdown = replay_snapshot(replay_records, st.session_state.replay_position)
+        st.caption(f"{st.session_state.replay_position} of {len(replay_records)} recorded flows")
+    else:
+        mx = get_latest_metrics()
+        df = get_recent_readings(limit=120)
 
     n_ev = int(mx.get("total_events", 0) or 0)
     n_anom = int(mx.get("total_anomalies", 0) or 0)
@@ -392,7 +424,7 @@ def live_dashboard():
     threat = mx.get("threat_level", "NORMAL") or "NORMAL"
     ts = mx.get("last_updated") or datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     tmode = str(mx.get("transport_mode", "local") or "local")
-    in_window = round(rate * SLIDING_WINDOW_SIZE / 100.0) if n_ev else 0
+    in_window = round(rate * min(n_ev, SLIDING_WINDOW_SIZE) / 100.0) if n_ev else 0
 
     # top strip
     live = n_ev > 0
@@ -400,6 +432,9 @@ def live_dashboard():
               else f'<span class="chip"><span class="dot" style="background:{T["muted"]};"></span>STANDBY</span>')
     transport = ('<span class="chip">Apache Kafka · network-traffic</span>' if tmode == "kafka"
                  else '<span class="chip">Local fallback channel</span>')
+    if REPLAY_MODE:
+        status = '<span class="chip">REPLAY</span>'
+        transport = '<span class="chip">Recorded flow sample</span>'
     st.html(f"""
     <div class="topbar">
       <div class="crumb">Dashboards › <b>SOC Threat Watch</b></div>
@@ -407,6 +442,7 @@ def live_dashboard():
         <span class="chip">⟳ {DASHBOARD_REFRESH_SECONDS}s</span></div>
     </div>""")
 
+    scoring_label = "Recorded detector output" if REPLAY_MODE else "Isolation Forest scoring every flow"
     # alert banner
     flagged = df[df["is_anomaly"] == 1] if not df.empty else df
     recent_types = flagged.tail(30)["attack_type"] if not df.empty else pd.Series(dtype=str)
@@ -421,7 +457,7 @@ def live_dashboard():
     st.html(f"""
     <div class="alert" style="border-color:{c}66;background:{c}14;">
       <div><div class="h" style="color:{c};">{head}</div>
-        <div class="s">Isolation Forest scoring every flow · {in_window} of the last {SLIDING_WINDOW_SIZE} flows anomalous ({rate:.0f}%)</div></div>
+        <div class="s">{scoring_label} · {in_window} of the last {SLIDING_WINDOW_SIZE} flows anomalous ({rate:.0f}%)</div></div>
       {badge(tag, c)}
     </div>""")
 
@@ -438,18 +474,23 @@ def live_dashboard():
     s1.html(stat_panel("Events processed", f"{n_ev:,}", "flows scored since reset"))
     s2.html(stat_panel("Detection ratio", f"{ratio:.2f}<small>%</small>", "anomalies / events"))
     s3.html(stat_panel("Threat level", threat.title(), "from the 30-flow window", accent=c, tint=f"{c}12"))
-    s4.html(stat_panel("Transport", "Kafka" if tmode == "kafka" else "Fallback",
-                       "topic network-traffic" if tmode == "kafka" else "start Docker for Kafka",
-                       accent=T["blue"] if tmode == "kafka" else T["amber"]))
+    if REPLAY_MODE:
+        s4.html(stat_panel("Transport", "Replay", "prerecorded scored flows"))
+    else:
+        s4.html(stat_panel("Transport", "Kafka" if tmode == "kafka" else "Fallback",
+                           "topic network-traffic" if tmode == "kafka" else "start Docker for Kafka",
+                           accent=T["blue"] if tmode == "kafka" else T["amber"]))
 
     # time series
     with st.container(key="panel_ts"):
         legend = (f'<span class="psub"><span style="color:{T["blue"]};">━</span> throughput &nbsp; '
                   f'<span style="color:{T["amber"]};">┅</span> 30-event average &nbsp; '
                   f'<span style="color:{T["red"]};">●</span> anomaly</span>')
-        st.html(f'<div class="ptitle">Live ingress throughput &amp; ML anomalies {legend}</div>')
+        chart_title = "Recorded throughput" if REPLAY_MODE else "Live ingress throughput"
+        st.html(f'<div class="ptitle">{chart_title} &amp; ML anomalies {legend}</div>')
         if df.empty:
-            st.html('<div class="empty">Waiting for the stream - start it with run.bat (option 1).</div>')
+            empty = "Start the replay to see the recorded flows." if REPLAY_MODE else "Waiting for the stream. Start it with python run.py."
+            st.html(f'<div class="empty">{empty}</div>')
         else:
             pf = df.copy()
             pf["seq"] = range(1, len(pf) + 1)
@@ -473,7 +514,7 @@ def live_dashboard():
     b1, b2 = st.columns(2)
     with b1, st.container(key="panel_types"):
         st.html('<div class="ptitle">Anomalies by attack type<span class="psub">since reset</span></div>')
-        br = get_attack_breakdown()
+        br = replay_breakdown if REPLAY_MODE else get_attack_breakdown()
         if br.empty:
             st.html('<div class="empty">No anomalies yet.</div>')
         else:
@@ -507,10 +548,12 @@ def live_dashboard():
         rows += (f'<tr><td class="mono">{str(r["timestamp"]).split(" ")[-1]}</td><td class="mono">{r["src_ip"]}</td>'
                  f'<td>{svc}</td><td class="mono">{float(r["throughput_kbps"]):,.1f} KB/s</td>'
                  f'<td>{badge(ATTACK_NAMES.get(at, at), col)}</td><td class="mono">{float(r["anomaly_score"]):.3f}</td></tr>')
-    table = (f'<table class="inc"><thead><tr><th>Time</th><th>Source IP</th><th>Service</th><th>Rate</th>'
+    source_heading = "Source alias" if REPLAY_MODE else "Source IP"
+    table = (f'<table class="inc"><thead><tr><th>Time</th><th>{source_heading}</th><th>Service</th><th>Rate</th>'
              f'<th>Classification</th><th>Score</th></tr></thead><tbody>{rows}</tbody></table>' if rows
              else '<div class="empty">No incidents in the recent stream.</div>')
-    st.html(f'<div class="panel"><div class="ptitle">Live security incident feed<span class="psub">latest 8 flagged flows</span></div>{table}</div>')
+    incidents_title = "Recorded incidents" if REPLAY_MODE else "Live security incident feed"
+    st.html(f'<div class="panel"><div class="ptitle">{incidents_title}<span class="psub">latest 8 flagged flows</span></div>{table}</div>')
 
 
 live_dashboard()
