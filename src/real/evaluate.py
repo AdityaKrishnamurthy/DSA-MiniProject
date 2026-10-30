@@ -1,4 +1,4 @@
-"""Evaluate normal-only Isolation Forest detectors against held-out CIC-IDS2017 flows."""
+"""Evaluate Isolation Forest and Random Forest detectors on held-out CIC-IDS2017 flows."""
 import argparse
 from dataclasses import dataclass
 import json
@@ -7,6 +7,7 @@ from typing import Callable
 
 import numpy as np
 import pandas as pd
+from sklearn.ensemble import RandomForestClassifier
 from sklearn.metrics import average_precision_score, confusion_matrix, f1_score, precision_score, recall_score
 
 from models.train_model import build_model
@@ -49,6 +50,21 @@ def fit_isolation(train: pd.DataFrame, validation: pd.DataFrame, features: tuple
         return -model.score_samples(rows)
 
     candidates = np.quantile(score(normal), 1 - np.array(CONTAMINATIONS))
+    threshold, validation_f1 = choose_threshold(candidates, score(matrix(validation, features)), attack_mask(validation))
+    return Detector(features, score, threshold, validation_f1)
+
+
+
+def fit_supervised(train: pd.DataFrame, validation: pd.DataFrame, features: tuple[str, ...]) -> Detector:
+    model = RandomForestClassifier(
+        n_estimators=100, max_depth=16, min_samples_leaf=5,
+        class_weight="balanced_subsample", random_state=42, n_jobs=4,
+    ).fit(matrix(train, features), attack_mask(train))
+
+    def score(rows):
+        return model.predict_proba(rows)[:, 1]
+
+    candidates = np.linspace(0.05, 0.95, 19)
     threshold, validation_f1 = choose_threshold(candidates, score(matrix(validation, features)), attack_mask(validation))
     return Detector(features, score, threshold, validation_f1)
 
@@ -96,6 +112,9 @@ def evaluate() -> dict:
         print(f"Fitting {name}...", flush=True)
         detector = fit_isolation(splits.train, splits.validation, features)
         results[name] = report_detector(detector, splits.test)
+    print("Fitting random_forest_rich...", flush=True)
+    detector = fit_supervised(splits.train, splits.validation, splits.rich_features)
+    results["random_forest_rich"] = report_detector(detector, splits.test)
     return {
         "cleaning": cleaning,
         "partitions": {
