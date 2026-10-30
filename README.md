@@ -10,6 +10,20 @@ statistics over a sliding window, an **Isolation Forest** machine-learning model
 results are stored in **SQLite**, and a **Streamlit** dashboard refreshes itself every 2 seconds —
 like a small Security Operations Center (SOC).
 
+## Replay demo
+
+The hosted URL and 20-second walkthrough will be added after deployment. Run the hosted dashboard locally with `python -m streamlit run dashboard/replay.py`. Choose a synthetic or CIC-IDS2017 recording and select **Play replay**. Each sample has 120 scored flows and anonymized source aliases. The demo uses stored scores and starts without Kafka.
+
+<!-- GIF placeholder: play the synthetic sample from the normal baseline through the critical alert and incident feed. -->
+
+| Held-out CIC-IDS2017 model | F1 | Attacks flagged | False positives |
+| --- | ---: | ---: | ---: |
+| Isolation Forest, 4 features | 0.45568628239005715 | 90708 / 247943 | 59465 / 222395 |
+| Isolation Forest, 18 features | 0.3090565935504845 | 51336 / 247943 | 32932 / 222395 |
+| Random Forest, 18 features | 0.8858423697721624 | 204025 / 247943 | 8667 / 222395 |
+
+[Benchmark details](docs/real_results.md) · [Hosted setup](docs/notes/003-portable-replay.md)
+
 ![Six-layer architecture](sources/Figure1_architecture_diagram.png)
 
 ---
