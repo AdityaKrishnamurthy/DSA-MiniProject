@@ -2,13 +2,11 @@
 
 [![CI](https://github.com/AdityaKrishnamurthy/DSA-MiniProject/actions/workflows/ci.yml/badge.svg)](https://github.com/AdityaKrishnamurthy/DSA-MiniProject/actions/workflows/ci.yml)
 
-### A six-layer streaming analytics pipeline — Kafka · Python · Isolation Forest · SQLite · Streamlit
+This project scores replayed network-flow records as they stream. Kafka carries the events,
+Isolation Forest scores each flow, SQLite stores the results, and Streamlit updates the dashboard
+every two seconds.
 
-This project watches network traffic **as it happens** and raises an alarm the moment an attack
-starts. Network-flow records are streamed through **Apache Kafka**, a stream processor keeps live
-statistics over a sliding window, an **Isolation Forest** machine-learning model scores every flow,
-results are stored in **SQLite**, and a **Streamlit** dashboard refreshes itself every 2 seconds —
-like a small Security Operations Center (SOC).
+[Start the replay](#replay-demo) · [Run the Kafka pipeline](#how-to-run-it) · [Compare model results](docs/real_results.md)
 
 ## Replay demo
 
@@ -53,21 +51,20 @@ The hosted URL and 20-second walkthrough will be added after deployment. Run the
 
 ## How it works — the six layers
 
-The course guide requires six layers, with a streaming tool, an ML algorithm and a visualization
-tool as mandatory parts. Each layer is a separate piece of code, so they work independently:
+Each layer has a separate job. The producer publishes flow records, the processor scores them,
+and the dashboard reads the resulting alerts and metrics.
 
 | # | Layer | What it does | File | Tool |
 |---|---|---|---|---|
 | 1 | **Data source** | Reads the dataset row by row and publishes one JSON event every 0.2 s (5 events/s), turning a static file into a live stream | `src/producer.py` | CSV replay |
-| 2 | **Streaming tool** *(mandatory)* | Carries events from producer to processor through the topic `network-traffic` | `src/stream_broker.py` | **Apache Kafka 4.1** (KRaft) |
+| 2 | **Streaming broker** | Carries events from producer to processor through the topic `network-traffic` | `src/stream_broker.py` | **Apache Kafka 4.1** (KRaft) |
 | 3 | **Stream processor** | Keeps the last 30 flows in memory (`deque(maxlen=30)`), computing the rolling average, running peak and the number of anomalies in the window | `src/processor.py` | Python |
-| 4 | **ML algorithm** *(mandatory)* | Scores every flow with a model trained offline; labels flagged flows as DDoS / SYN flood / port scan from their features | `src/processor.py`, `models/train_model.py` | **Isolation Forest** (scikit-learn) |
+| 4 | **Anomaly model** | Scores each flow and labels flagged flows from their features | `src/processor.py`, `models/train_model.py` | **Isolation Forest** (scikit-learn) |
 | 5 | **Database** | Stores every scored flow plus a one-row live KPI snapshot; WAL mode lets the dashboard read while the processor writes | `src/database.py` | SQLite (WAL) |
-| 6 | **Visualization** *(mandatory)* | Re-queries the database every 2 s and redraws the live part of the page | `dashboard/app.py` | **Streamlit** + Altair |
+| 6 | **Dashboard** | Re-queries the database every two seconds | `dashboard/app.py` | **Streamlit** + Altair |
 
 **Why the layers are decoupled:** the producer never waits for the processor, and the processor never
-waits for the dashboard. Kafka buffers bursts, and the database sits between processing and display,
-exactly as the course guide recommends.
+waits for the dashboard. Kafka buffers bursts, and SQLite lets the dashboard read while the processor writes.
 
 **Kafka and the fallback:** when Docker Desktop is running, `run.bat` starts a Kafka broker
 (`docker compose up -d kafka`) and the pipeline streams through it; the dashboard shows
@@ -138,11 +135,10 @@ Retrain and print this table: `python run.py train` and `python models/train_mod
 
 ### Option A — Docker (any computer, nothing else to install)
 ```bash
-docker compose up --build      # Kafka + the whole pipeline -> open http://localhost:8501
-docker compose down            # stop
+docker compose up -d --build --wait
+docker compose ps
 ```
-The image installs the pinned packages, trains the model inside the container and starts the
-producer, processor and dashboard. The stream starts by itself; the first attack appears after ~10 s.
+Once Kafka and the app are healthy, open <http://localhost:8501>. Confirm the transport reads **Apache Kafka** and the processed count increases. Use `docker compose down` to stop the stack. The image trains the demo model from generated records, so this setup needs neither raw CIC-IDS2017 files nor live network traffic.
 
 ### Option B — Python on Windows, macOS, or Linux
 

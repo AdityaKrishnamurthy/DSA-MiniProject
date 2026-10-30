@@ -1,6 +1,6 @@
 # Image for the whole pipeline (producer, processor, ML model, SQLite, dashboard).
 # Built and started by:  docker compose up --build
-FROM python:3.10-slim
+FROM python:3.11-slim
 
 WORKDIR /app
 ENV PYTHONUNBUFFERED=1

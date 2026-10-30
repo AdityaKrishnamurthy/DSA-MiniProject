@@ -13,3 +13,10 @@ data/network_traffic.csv
 
 data/real/
 .venv/
+.env*
+AGENTS.md
+CLAUDE.md
+plans/
+.pytest_cache/
+.ruff_cache/
+.coverage
