@@ -25,3 +25,5 @@ Report, PPT, Recording/
 .pytest_cache/
 .ruff_cache/
 .coverage
+
+/data/real/
