@@ -30,7 +30,7 @@ if BASE_DIR not in sys.path:
     sys.path.insert(0, BASE_DIR)
 os.chdir(BASE_DIR)   # so Streamlit picks up .streamlit/config.toml
 
-from src.config import DATASET_PATH, MODEL_PATH, KAFKA_BOOTSTRAP_SERVERS, KAFKA_TOPIC
+from src.config import CICIDS_MODEL_PATH, CICIDS_REPLAY_PATH, DATASET_PATH, MODEL_PATH, KAFKA_BOOTSTRAP_SERVERS, KAFKA_TOPIC
 from src.database import init_db, reset_db, get_latest_metrics, get_recent_readings
 from src.producer import run_producer
 from src.processor import run_processor
@@ -185,8 +185,15 @@ def wait_for_keys(paused, stop, producer_thread):
     paused.clear()
 
 
-def live(start_row, use_kafka):
-    ensure_model()
+def live(start_row, use_kafka, dataset="synthetic"):
+    dataset_path, model_path = DATASET_PATH, MODEL_PATH
+    if dataset == "cicids":
+        dataset_path, model_path = CICIDS_REPLAY_PATH, CICIDS_MODEL_PATH
+        if not all(os.path.isfile(path) for path in (dataset_path, model_path)):
+            sys.exit("Run python -m src.real.download and python -m src.real.evaluate to prepare the CIC-IDS2017 replay.")
+    else:
+        ensure_model()
+    os.environ["SOC_DATASET"] = dataset
     banner("REAL-TIME NETWORK THREAT DETECTION - LIVE STREAMING PIPELINE")
     if use_kafka:
         start_kafka()
@@ -199,13 +206,13 @@ def live(start_row, use_kafka):
 
     dashboard = start_dashboard()
 
-    threading.Thread(target=run_processor, daemon=True).start()
+    threading.Thread(target=run_processor, kwargs={"model_path": model_path}, daemon=True).start()
     time.sleep(2)   # let the consumer attach before the first event is published
 
     paused, stop = threading.Event(), threading.Event()
     producer = threading.Thread(
         target=run_producer,
-        kwargs=dict(pacing_delay=0.2, loop=True, start_row=start_row, paused=paused, stop=stop, verbose=False),
+        kwargs=dict(dataset_path=dataset_path, pacing_delay=0.2, loop=True, start_row=start_row, paused=paused, stop=stop, verbose=False),
         daemon=True,
     )
     producer.start()
@@ -310,7 +317,11 @@ def main():
                         help="demo (default): start just before the first DDoS attack; "
                              "full: replay from the first flow; test: automated check; train: retrain the model")
     parser.add_argument("--no-kafka", action="store_true", help="do not start/use Kafka; use the local fallback channel")
+    parser.add_argument("--dataset", choices=["synthetic", "cicids"], default="synthetic",
+                        help="use synthetic flows or replay the captured CIC-IDS2017 test partition")
     args = parser.parse_args()
+    if args.dataset == "cicids" and args.mode not in {"demo", "full"}:
+        parser.error("--dataset cicids is supported in demo and full modes")
     use_kafka = not args.no_kafka
     if args.no_kafka:
         os.environ["SOC_DISABLE_KAFKA"] = "1"     # is_kafka_online() then always says no
@@ -322,7 +333,7 @@ def main():
     elif args.mode == "test":
         sys.exit(test(use_kafka))
     else:
-        live(DEMO_START_ROW if args.mode == "demo" else 0, use_kafka)
+        live(DEMO_START_ROW if args.mode == "demo" and args.dataset == "synthetic" else 0, use_kafka, args.dataset)
 
 
 if __name__ == "__main__":

@@ -5,12 +5,14 @@ import json
 from time import perf_counter
 from typing import Callable
 
+import joblib
 import numpy as np
 import pandas as pd
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.metrics import average_precision_score, confusion_matrix, f1_score, precision_score, recall_score
 
 from models.train_model import build_model
+from src.config import CICIDS_MODEL_PATH, CICIDS_REPLAY_PATH, FEATURE_COLUMNS
 from .dataset import load_captures
 from .download import DATA_DIR
 from .features import time_split
@@ -42,7 +44,7 @@ def choose_threshold(candidates: np.ndarray, scores: np.ndarray, truth: np.ndarr
     return threshold, validation_f1
 
 
-def fit_isolation(train: pd.DataFrame, validation: pd.DataFrame, features: tuple[str, ...]) -> Detector:
+def fit_isolation(train: pd.DataFrame, validation: pd.DataFrame, features: tuple[str, ...]):
     normal = matrix(train.loc[~attack_mask(train)], features)
     model = build_model(contamination="auto").fit(normal)
 
@@ -51,8 +53,7 @@ def fit_isolation(train: pd.DataFrame, validation: pd.DataFrame, features: tuple
 
     candidates = np.quantile(score(normal), 1 - np.array(CONTAMINATIONS))
     threshold, validation_f1 = choose_threshold(candidates, score(matrix(validation, features)), attack_mask(validation))
-    return Detector(features, score, threshold, validation_f1)
-
+    return Detector(features, score, threshold, validation_f1), model
 
 
 def fit_supervised(train: pd.DataFrame, validation: pd.DataFrame, features: tuple[str, ...]) -> Detector:
@@ -60,6 +61,9 @@ def fit_supervised(train: pd.DataFrame, validation: pd.DataFrame, features: tupl
         n_estimators=100, max_depth=16, min_samples_leaf=5,
         class_weight="balanced_subsample", random_state=42, n_jobs=4,
     ).fit(matrix(train, features), attack_mask(train))
+
+    # Fix the tree accumulation order so equal-score ties are reproducible.
+    model.set_params(n_jobs=1)
 
     def score(rows):
         return model.predict_proba(rows)[:, 1]
@@ -102,6 +106,31 @@ def report_detector(detector: Detector, test: pd.DataFrame) -> dict:
     }
 
 
+def export_replay(test: pd.DataFrame, model, detector: Detector, summary: dict) -> None:
+    protocol = test["Protocol"].astype(int)
+    replay = test.loc[:, list(FEATURE_COLUMNS)].assign(
+        timestamp=test["Timestamp"],
+        src_ip=test["Source IP"],
+        dst_port=test["Destination Port"].astype(int),
+        protocol=protocol.map({6: "TCP", 17: "UDP", 1: "ICMP"}).fillna(protocol.astype(str)),
+        attack_type=test["Label"],
+        is_attack_ground_truth=attack_mask(test).astype(int),
+    )
+    replay.to_csv(CICIDS_REPLAY_PATH, index=False)
+    joblib.dump({
+        "model": model,
+        "dataset": "cicids",
+        "anomaly_threshold": detector.threshold,
+        "metrics": {
+            "vec_latency_us": summary["batch_inference_us_per_flow"],
+            "full": {
+                "recall": summary["test"]["recall"],
+                "false_alarm_rate": summary["test"]["false_positive_rate"],
+            },
+        },
+    }, CICIDS_MODEL_PATH)
+
+
 def evaluate() -> dict:
     captures, cleaning = load_captures()
     splits = time_split(captures)
@@ -110,8 +139,10 @@ def evaluate() -> dict:
     results = {}
     for name, features in (("isolation_forest_4", splits.core_features), ("isolation_forest_rich", splits.rich_features)):
         print(f"Fitting {name}...", flush=True)
-        detector = fit_isolation(splits.train, splits.validation, features)
+        detector, fitted_model = fit_isolation(splits.train, splits.validation, features)
         results[name] = report_detector(detector, splits.test)
+        if name == "isolation_forest_4":
+            export_replay(splits.test, fitted_model, detector, results[name])
     print("Fitting random_forest_rich...", flush=True)
     detector = fit_supervised(splits.train, splits.validation, splits.rich_features)
     results["random_forest_rich"] = report_detector(detector, splits.test)

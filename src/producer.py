@@ -4,11 +4,12 @@ Layers 1 & 2: Paced Stream Producer.
 Reads timestamped network flow telemetry from CSV and publishes events to the streaming topic.
 Paced transmission (5 events/sec) turns a static dataset into a realistic live stream.
 """
+import argparse
 import csv
 import time
 import sys
 import os
-from src.config import DATASET_PATH, PACING_DELAY, KAFKA_TOPIC
+from src.config import CICIDS_REPLAY_PATH, DATASET_PATH, PACING_DELAY, KAFKA_TOPIC
 from src.stream_broker import StreamEventProducer
 
 def run_producer(dataset_path=DATASET_PATH, pacing_delay=PACING_DELAY, max_events=None, loop=True, start_row=0,
@@ -23,7 +24,8 @@ def run_producer(dataset_path=DATASET_PATH, pacing_delay=PACING_DELAY, max_event
     print("=" * 65)
 
     if not os.path.exists(dataset_path):
-        print(f"[!] Dataset not found at {dataset_path}. Run 'python data/generate_dataset.py' first.")
+        preparation = "python -m src.real.evaluate" if dataset_path == CICIDS_REPLAY_PATH else "python data/generate_dataset.py"
+        print(f"[!] Dataset not found at {dataset_path}. Run '{preparation}' first.")
         sys.exit(1)
 
     producer = StreamEventProducer()
@@ -89,4 +91,11 @@ def run_producer(dataset_path=DATASET_PATH, pacing_delay=PACING_DELAY, max_event
         print(f"[+] Producer finished. Total events sent: {event_count}")
 
 if __name__ == '__main__':
-    run_producer()
+    parser = argparse.ArgumentParser(description="Replay recorded flow telemetry through Kafka or the local channel.")
+    parser.add_argument("--dataset", choices=["synthetic", "cicids"], default="synthetic")
+    parser.add_argument("--max-events", type=int)
+    args = parser.parse_args()
+    run_producer(
+        dataset_path=CICIDS_REPLAY_PATH if args.dataset == "cicids" else DATASET_PATH,
+        max_events=args.max_events,
+    )

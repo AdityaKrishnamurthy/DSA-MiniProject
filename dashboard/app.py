@@ -25,7 +25,7 @@ BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if BASE_DIR not in sys.path:
     sys.path.insert(0, BASE_DIR)
 
-from src.config import DASHBOARD_REFRESH_SECONDS, DATABASE_PATH, PORT_LABELS, MODEL_PATH, SLIDING_WINDOW_SIZE
+from src.config import CICIDS_MODEL_PATH, DASHBOARD_REFRESH_SECONDS, DATABASE_PATH, PORT_LABELS, MODEL_PATH, SLIDING_WINDOW_SIZE
 from src.database import get_latest_metrics, get_recent_readings, get_attack_breakdown, reset_db
 
 
@@ -215,12 +215,15 @@ st.html(CSS.substitute(mode=MODE, **T))
 
 
 # ── Helpers ─────────────────────────────────────────────────────────────────
+IS_CICIDS_REPLAY = os.getenv("SOC_DATASET") == "cicids"
+
+
 @st.cache_resource
 def load_model_metrics():
     """Offline metrics stored in the model artifact (read once, not hardcoded)."""
     try:
         import joblib
-        return joblib.load(MODEL_PATH).get("metrics", {})
+        return joblib.load(CICIDS_MODEL_PATH if IS_CICIDS_REPLAY else MODEL_PATH).get("metrics", {})
     except Exception:
         return {}
 
@@ -346,6 +349,9 @@ def chart_config(chart):
 
 
 # ── Static part: pipeline drawer with reset ──────────────────────────────────
+if IS_CICIDS_REPLAY:
+    st.info("CIC-IDS2017 recorded-flow replay. The detector scores saved flows from the Friday capture.")
+
 with st.expander("Pipeline architecture & controls", icon=":material/account_tree:", expanded=False):
     st.html("""
     <div class="arch">
@@ -365,8 +371,9 @@ with st.expander("Pipeline architecture & controls", icon=":material/account_tre
         mm = load_model_metrics()
         full = mm.get("full", {})
         if "vec_latency_us" in mm:
+            evaluation_data = "held-out CIC-IDS2017 flows" if IS_CICIDS_REPLAY else "8,000 synthetic flows"
             st.caption(f"Model: ~{mm['vec_latency_us']:.1f} µs per flow (batch scoring) · recall {full.get('recall', 0):.2f} · "
-                       f"false alarms {full.get('false_alarm_rate', 0) * 100:.1f}% on the 8,000-flow dataset · "
+                       f"false alarms {full.get('false_alarm_rate', 0) * 100:.1f}% on {evaluation_data} · "
                        f"serving layer `{os.path.basename(DATABASE_PATH)}` (WAL) · refresh {DASHBOARD_REFRESH_SECONDS}s")
 
 

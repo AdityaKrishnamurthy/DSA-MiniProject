@@ -10,3 +10,6 @@ REPORT.*
 models/anomaly_model.pkl
 data/network_traffic.csv
 *.png
+
+data/real/
+.venv/

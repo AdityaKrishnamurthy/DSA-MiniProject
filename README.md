@@ -22,7 +22,7 @@ like a small Security Operations Center (SOC).
 5. [Live dashboard](#live-dashboard)
 6. [How to run it](#how-to-run-it)
 7. [Testing](#testing)
-8. [Results](#results)
+8. [Synthetic replay results](#results) and [results on real traffic](#results-on-real-traffic)
 9. [Conclusion and limitations](#conclusion-and-limitations)
 10. [Project structure](#project-structure)
 
@@ -165,6 +165,8 @@ Verified against a real Kafka broker: **120 / 120 events, all checks passed**.
 
 ## Results
 
+These results are from the bundled synthetic replay.
+
 | Measurement | Result |
 |---|---|
 | Full live replay (8,000 flows) | **787 / 787** attacks detected (DDoS 403, SYN 162, port scan 222); **41** false alarms out of 7,213 normal flows (0.57 %) |
@@ -172,6 +174,18 @@ Verified against a real Kafka broker: **120 / 120 events, all checks passed**.
 | Threat level on normal traffic only | NORMAL 98.9 % of the time, briefly SUSPICIOUS 1.1 %, never CRITICAL |
 | ML scoring cost | ~5 µs per flow (batch scoring) |
 | Dashboard query time | ~3.7 ms per refresh, even while the processor is writing |
+
+## Results on real traffic
+
+The CIC-IDS2017 benchmark used Wednesday training and validation, followed by 470338 held-out Friday flows. The three detectors flagged 90708, 51336, and 204025 of 247943 attacks, respectively. Their normal-traffic false positives were 59465, 32932, and 8667 out of 222395 benign flows. [Exact metrics, model comparison, and limitations](docs/real_results.md)
+
+```sh
+python -m src.real.download
+python -m src.real.evaluate
+python run.py full --dataset cicids --no-kafka
+```
+
+This replays recorded flow measurements through the dashboard using the four-feature Isolation Forest trained on Wednesday benign flows. The replay shows binary anomalies. Its detections are distinct from the dataset labels and from the Random Forest benchmark. The archive, generated replay, and fitted model stay under ignored `data/real/`.
 
 ## Conclusion and limitations
 
@@ -189,7 +203,7 @@ which is why recall reaches 100 %; real captures (e.g. CIC-IDS2017) would be har
 rules were written for these three attack kinds; a new attack would appear as "Unclassified Anomaly".
 
 **Possible extensions:** Spark or Flink instead of the Python processor, automatic firewall blocking
-of attacker IPs, and testing on real traffic captures.
+of attacker IPs, and testing on independently collected captures.
 
 ## Project structure
 

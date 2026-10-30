@@ -46,26 +46,29 @@ def classify_flow(event):
         return 'Port_Scan'
     return 'Unclassified Anomaly'
 
-def run_processor(max_events=None):
+def run_processor(max_events=None, model_path=None):
+    model_path = model_path or MODEL_PATH
     print("=" * 65)
     print(" [LAYER 3, 4, 5] STARTING REAL-TIME STREAM PROCESSOR & ML SCORER")
-    print(f" Model Artifact: {MODEL_PATH}")
+    print(f" Model Artifact: {model_path}")
     print(f" Window Size: {SLIDING_WINDOW_SIZE} events")
     print("=" * 65)
 
     init_db()
 
-    if not os.path.exists(MODEL_PATH):
-        print(f"[!] Model artifact not found at {MODEL_PATH}. Run 'python models/train_model.py' first.")
+    if not os.path.exists(model_path):
+        print(f"[!] Model artifact not found at {model_path}. Run 'python models/train_model.py' first.")
         sys.exit(1)
 
-    print(f"[*] Loading ML model from {MODEL_PATH}...")
-    artifact = joblib.load(MODEL_PATH)
+    print(f"[*] Loading ML model from {model_path}...")
+    artifact = joblib.load(model_path)
+    threshold = artifact.get("anomaly_threshold")
+    real_replay = artifact.get("dataset") == "cicids"
     model = artifact['model']
     offline_metrics = artifact.get('metrics', {})
     print("[+] Model loaded into memory. Ready for vectorised live scoring.")
-    print(f"    Offline vectorised latency: {offline_metrics.get('vec_latency_us', 0.0):.2f} us/record | "
-          f"ROC-AUC: {offline_metrics.get('roc_auc', 0.0):.4f}")
+    if "vec_latency_us" in offline_metrics:
+        print(f"    Offline vectorised latency: {offline_metrics['vec_latency_us']:.2f} us/record")
 
     throughput_window = deque(maxlen=SLIDING_WINDOW_SIZE)
     anomaly_window = deque(maxlen=SLIDING_WINDOW_SIZE)
@@ -114,7 +117,10 @@ def run_processor(max_events=None):
                     feat_matrix[i, :] = 0.0
 
             t_score_start = time.perf_counter()
-            scores = model.decision_function(feat_matrix)   # negative => anomalous
+            scores = (
+                model.decision_function(feat_matrix) if threshold is None
+                else model.score_samples(feat_matrix) + threshold
+            )
             batch_latency_us = (time.perf_counter() - t_score_start) * 1_000_000
             live_per_event_us = batch_latency_us / max(len(events), 1)  # console only
 
@@ -126,14 +132,14 @@ def run_processor(max_events=None):
                 total_events += 1
 
                 score = float(scores[idx])
-                is_anomaly = 1 if score < 0.0 else 0     # matches IsolationForest.predict semantics
+                is_anomaly = int(score < 0 if threshold is None else score <= 0)
                 if is_anomaly:
                     total_anomalies += 1
 
                 # ---- Layer 3: sliding-window state computation ----
-                # Source telemetry is sampled at a 1-second cadence, so each flow's
-                # byte_count corresponds to one second of traffic; KB/s == byte_count / 1024.
-                current_kbps = round(float(event.get('byte_count', 0)) / 1024.0, 2)
+                # The synthetic dataset uses one-second buckets. Captured flows have measured durations.
+                duration = float(event.get('duration_sec', 0)) if real_replay else 1.0
+                current_kbps = round(float(event.get('byte_count', 0)) / (1024.0 * duration), 2) if duration > 0 else 0.0
                 throughput_window.append(current_kbps)
                 anomaly_window.append(is_anomaly)
 
@@ -152,7 +158,9 @@ def run_processor(max_events=None):
 
                 # Only flows the model flags get an attack label, derived from the
                 # flow's own features; everything else is stored as Benign.
-                attack_type = classify_flow(event) if is_anomaly else 'Benign'
+                attack_type = 'Benign'
+                if is_anomaly:
+                    attack_type = 'Unclassified Anomaly' if real_replay else classify_flow(event)
 
                 # ---- Layer 5: decoupled database persistence ----
                 reading_record = {

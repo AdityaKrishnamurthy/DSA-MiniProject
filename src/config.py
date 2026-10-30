@@ -9,6 +9,8 @@ BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATABASE_PATH = os.path.join(BASE_DIR, 'network_traffic.db')
 DATASET_PATH = os.path.join(BASE_DIR, 'data', 'network_traffic.csv')
 MODEL_PATH = os.path.join(BASE_DIR, 'models', 'anomaly_model.pkl')
+CICIDS_REPLAY_PATH = os.path.join(BASE_DIR, 'data', 'real', 'cicids_replay.csv')
+CICIDS_MODEL_PATH = os.path.join(BASE_DIR, 'data', 'real', 'isolation_forest_4.pkl')
 
 KAFKA_BOOTSTRAP_SERVERS = os.getenv('KAFKA_BOOTSTRAP_SERVERS', '127.0.0.1:9092')
 KAFKA_TOPIC = os.getenv('KAFKA_TOPIC', 'network-traffic')
