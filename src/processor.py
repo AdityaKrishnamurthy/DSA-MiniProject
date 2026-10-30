@@ -14,6 +14,12 @@ import numpy as np
 from collections import deque
 from datetime import datetime
 
+from src.config import (
+    MODEL_PATH, SLIDING_WINDOW_SIZE, FEATURE_COLUMNS
+)
+from src.stream_broker import StreamEventConsumer
+from src.database import init_db, persist_batch, get_reset_epoch
+
 # Prevent Windows console encoding issues with emojis
 if hasattr(sys.stdout, 'reconfigure'):
     try:
@@ -24,12 +30,6 @@ if hasattr(sys.stdout, 'reconfigure'):
 # Suppress sklearn feature-names warning during live numpy scoring
 warnings.filterwarnings("ignore", category=UserWarning, module="sklearn")
 
-from src.config import (
-    MODEL_PATH, SLIDING_WINDOW_SIZE, FEATURE_COLUMNS,
-    KAFKA_BOOTSTRAP_SERVERS, KAFKA_TOPIC
-)
-from src.stream_broker import StreamEventConsumer
-from src.database import init_db, persist_batch, get_reset_epoch
 
 def classify_flow(event):
     """Label a flagged flow from its own traffic features (the ground-truth label in the

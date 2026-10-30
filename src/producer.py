@@ -8,7 +8,7 @@ import csv
 import time
 import sys
 import os
-from src.config import DATASET_PATH, PACING_DELAY, KAFKA_BOOTSTRAP_SERVERS, KAFKA_TOPIC
+from src.config import DATASET_PATH, PACING_DELAY, KAFKA_TOPIC
 from src.stream_broker import StreamEventProducer
 
 def run_producer(dataset_path=DATASET_PATH, pacing_delay=PACING_DELAY, max_events=None, loop=True, start_row=0,
@@ -50,7 +50,7 @@ def run_producer(dataset_path=DATASET_PATH, pacing_delay=PACING_DELAY, max_event
                             'attack_type': row.get('attack_type', 'Benign'),
                             'is_attack_ground_truth': int(row.get('is_attack_ground_truth', 0))
                         }
-                    except (ValueError, KeyError) as err:
+                    except (ValueError, KeyError):
                         # Guard against corrupted rows
                         continue
 

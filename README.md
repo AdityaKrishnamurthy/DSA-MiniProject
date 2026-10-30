@@ -1,5 +1,7 @@
 # Real-Time Network Intrusion & DDoS Detection
 
+[![CI](https://github.com/AdityaKrishnamurthy/DSA-MiniProject/actions/workflows/ci.yml/badge.svg)](https://github.com/AdityaKrishnamurthy/DSA-MiniProject/actions/workflows/ci.yml)
+
 ### A six-layer streaming analytics pipeline — Kafka · Python · Isolation Forest · SQLite · Streamlit
 
 This project watches network traffic **as it happens** and raises an alarm the moment an attack

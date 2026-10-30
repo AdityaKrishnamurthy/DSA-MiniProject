@@ -16,7 +16,6 @@ def generate_network_data(output_file='data/network_traffic.csv', num_events=800
     
     # Internal & External IP pools
     normal_internal_ips = [f"192.168.1.{i}" for i in range(10, 150)]
-    normal_servers = ["10.0.0.10", "10.0.0.11", "10.0.0.12"]
     external_normal_ips = [f"203.0.113.{i}" for i in range(1, 100)] + [f"198.51.100.{i}" for i in range(1, 100)]
     attacker_botnet_ips = [f"185.220.101.{i}" for i in range(1, 50)] + [f"45.33.32.{i}" for i in range(1, 50)]
 
